@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { buildApiUrl } from "../config/api";
+import { CONTACT_ENDPOINT } from "../config/api";
 import ContactPage from "./ContactPage";
 
 test("renders the contact form fields", () => {
@@ -13,10 +13,10 @@ test("renders the contact form fields", () => {
   expect(screen.getByRole("button", { name: /send inquiry/i })).toBeInTheDocument();
 });
 
-test("submits contact form data to the configured api", async () => {
+test("submits contact form data to the contact endpoint", async () => {
   const fetchMock = jest.fn().mockResolvedValue({
     ok: true,
-    json: async () => ({}),
+    json: async () => ({ success: "true" }),
   });
 
   window.fetch = fetchMock;
@@ -44,7 +44,7 @@ test("submits contact form data to the configured api", async () => {
     await screen.findByText(/your message has been sent/i),
   ).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith(
-    buildApiUrl("/contacts/"),
+    CONTACT_ENDPOINT,
     expect.objectContaining({
       method: "POST",
       body: expect.stringContaining("Jane Client"),

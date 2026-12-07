@@ -1,6 +1,5 @@
-export const API_BASE_URL = "https://api.aymenferchichi.com/api";
+import { profile } from "../data/profile";
 
-export function buildApiUrl(path) {
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  return `${API_BASE_URL}${normalizedPath}`;
-}
+// The site is fully static. Contact messages go through FormSubmit, which
+// emails them to the address shown on the site; no backend is needed.
+export const CONTACT_ENDPOINT = `https://formsubmit.co/ajax/${profile.email}`;

@@ -9,7 +9,7 @@ import {
   secondaryButtonClassName,
 } from "../components/SitePrimitives";
 import { Github } from "../components/GithubProjects";
-import { buildApiUrl } from "../config/api";
+import { CONTACT_ENDPOINT } from "../config/api";
 import { profile } from "../data/profile";
 
 const contactSteps = [
@@ -55,35 +55,32 @@ function ContactPage() {
     setSubmitState({ type: "idle", message: "" });
 
     try {
-      const response = await fetch(buildApiUrl("/contacts/"), {
+      const response = await fetch(CONTACT_ENDPOINT, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Accept: "application/json",
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          _subject: `Portfolio inquiry: ${formData.subject}`,
+          _replyto: formData.email,
+          _template: "table",
+          _captcha: "false",
+        }),
       });
 
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(
-          errorData.detail || "Unable to send your message right now.",
-        );
-      }
+      const responseData = await response.json().catch(() => ({}));
 
-      const responseData = await response.json();
+      if (!response.ok || String(responseData.success) !== "true") {
+        throw new Error("Unable to send your message right now.");
+      }
 
       setFormData(initialFormData);
-      if (responseData.delivery_warning) {
-        setSubmitState({
-          type: "warning",
-          message: `${responseData.delivery_warning} Your project inquiry is still saved in the system.`,
-        });
-      } else {
-        setSubmitState({
-          type: "success",
-          message: "Your message has been sent. I will get back to you soon.",
-        });
-      }
+      setSubmitState({
+        type: "success",
+        message: "Your message has been sent. I will get back to you soon.",
+      });
     } catch (error) {
       setSubmitState({
         type: "error",

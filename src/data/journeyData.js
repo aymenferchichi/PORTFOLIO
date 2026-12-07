@@ -1,5 +1,3 @@
-import { buildApiUrl } from "../config/api";
-
 const defaultRepeatCount = 1;
 const journeyXPositions = [-4.8, 4.8];
 const journeyHeights = [2.55, 2.7, 2.8, 2.8, 2.95];
@@ -34,8 +32,7 @@ export const finalJourneyEntry = {
   ],
 };
 
-// Mirrors backend migration 0005 so the road and case studies still render
-// when the API is unreachable (offline, CORS, or a cold server).
+// The journey content. The site is static, so this is the single source.
 export const fallbackJourneyEntries = [
   {
     slug: "freelance-foundation",
@@ -294,10 +291,7 @@ function getSafeJourneyEntries(entries) {
   return [];
 }
 
-const journeyRequestTimeoutMs = 5000;
-let journeyRequest = null;
-
-// Rendered immediately so pages never wait on the API to show content.
+// Rendered immediately so pages never wait to show content.
 export function getFallbackJourneyEntries() {
   return getSafeJourneyEntries(fallbackJourneyEntries);
 }
@@ -312,43 +306,8 @@ export function isSameJourneyList(current, next) {
   return journeyListKey(current) === journeyListKey(next);
 }
 
-// One shared request per page load; pages reuse it instead of refetching.
 export function fetchJourneyEntries() {
-  const fallbackEntries = getFallbackJourneyEntries();
-
-  if (typeof fetch !== "function") {
-    return Promise.resolve(fallbackEntries);
-  }
-
-  if (!journeyRequest) {
-    const controller =
-      typeof AbortController === "function" ? new AbortController() : null;
-    const timeoutId = controller
-      ? setTimeout(() => controller.abort(), journeyRequestTimeoutMs)
-      : null;
-
-    journeyRequest = fetch(buildApiUrl("/journeys/"), {
-      signal: controller?.signal,
-    })
-      .finally(() => clearTimeout(timeoutId))
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error("Unable to load journeys.");
-        }
-
-        return response.json();
-      })
-      .then((data) => {
-        const entries = getSafeJourneyEntries(data);
-        return entries.length > 0 ? entries : fallbackEntries;
-      })
-      .catch(() => {
-        journeyRequest = null;
-        return fallbackEntries;
-      });
-  }
-
-  return journeyRequest;
+  return Promise.resolve(getFallbackJourneyEntries());
 }
 
 export async function fetchJourneyEntry(slug) {
