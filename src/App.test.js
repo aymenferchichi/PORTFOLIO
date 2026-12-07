@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import App from "./App";
 
-test("renders header navigation and home scene", () => {
+test("renders header navigation and home scene", async () => {
   render(<App />);
   const navigation = screen.getByRole("navigation", { name: /primary/i });
 
@@ -17,5 +17,7 @@ test("renders header navigation and home scene", () => {
   expect(
     within(navigation).getByRole("link", { name: /^contact$/i }),
   ).toBeInTheDocument();
-  expect(screen.getByLabelText(/3d drive stage/i)).toBeInTheDocument();
+  expect(
+    await screen.findByLabelText(/3d drive stage/i, {}, { timeout: 10000 }),
+  ).toBeInTheDocument();
 });

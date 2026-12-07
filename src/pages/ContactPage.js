@@ -8,7 +8,9 @@ import {
   primaryButtonClassName,
   secondaryButtonClassName,
 } from "../components/SitePrimitives";
+import { Github } from "../components/GithubProjects";
 import { buildApiUrl } from "../config/api";
+import { profile } from "../data/profile";
 
 const contactSteps = [
   {
@@ -97,12 +99,12 @@ function ContactPage() {
     <section className="space-y-10 pt-6 lg:space-y-14">
       <SectionHeading
         eyebrow="Contact"
-        title="Start the conversation if your website, product flow, or delivery process needs clearer execution."
-        description="Use the form for web projects, UI/UX support, or broader delivery conversations. The message is stored by the backend and delivered through the Django API."
+        title="Start the conversation if your product, platform, or delivery process needs clearer execution."
+        description="Use the form for delivery leadership, full-stack builds, UI/UX work, or e-commerce projects. Replies in English, French, or Arabic."
       />
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.12fr)_minmax(300px,0.88fr)]">
-        <Reveal delay={0.05}>
+        <Reveal>
           <Surface className="space-y-6 overflow-hidden bg-[linear-gradient(180deg,rgba(255,255,255,0.94),rgba(255,255,255,0.74))]">
             <div className="space-y-3">
               <Eyebrow>Send a message</Eyebrow>
@@ -151,7 +153,7 @@ function ContactPage() {
                     type="text"
                     value={formData.subject}
                     onChange={handleChange}
-                    placeholder="Portfolio redesign, landing page, business site..."
+                    placeholder="Platform build, delivery support, Shopify store..."
                     required
                   />
                 </label>
@@ -208,7 +210,7 @@ function ContactPage() {
         </Reveal>
 
         <div className="grid gap-5">
-          <Reveal delay={0.1}>
+          <Reveal>
             <Surface className="bg-[linear-gradient(180deg,rgba(255,255,255,0.94),rgba(255,255,255,0.74))]">
               <Eyebrow>What happens next</Eyebrow>
               <h3 className="mt-4 font-display text-[1.7rem] leading-tight tracking-[-0.03em] text-sand-50">
@@ -235,7 +237,7 @@ function ContactPage() {
             </Surface>
           </Reveal>
 
-          <Reveal delay={0.12}>
+          <Reveal>
             <Surface>
               <Eyebrow>Direct contact</Eyebrow>
               <h3 className="mt-4 font-display text-[1.9rem] leading-tight tracking-[-0.04em] text-sand-50">
@@ -243,14 +245,24 @@ function ContactPage() {
               </h3>
               <p className="mt-4 text-base leading-8 text-sand-100">
                 For direct questions or project context, email works just as
-                well.
+                well. Based in {profile.location}, working remotely across
+                time zones.
               </p>
-              <div className="mt-6">
+              <div className="mt-6 flex flex-col gap-3">
                 <a
-                  className={secondaryButtonClassName}
-                  href="mailto:aymenferchichi1305@gmail.com"
+                  className={`${secondaryButtonClassName} break-all`}
+                  href={`mailto:${profile.email}`}
                 >
-                  aymenferchichi1305@gmail.com
+                  {profile.email}
+                </a>
+                <a
+                  className={`${secondaryButtonClassName} gap-2`}
+                  href={profile.githubUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Github size={16} />
+                  github.com/{profile.githubHandle}
                 </a>
               </div>
             </Surface>

@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { fetchJourneyEntry } from "../data/journeyData";
+import {
+  fetchJourneyEntry,
+  findJourneyEntry,
+  getFallbackJourneyEntries,
+} from "../data/journeyData";
+import { FreelanceProjectCard } from "../components/GithubProjects";
+import { freelanceProjects } from "../data/profile";
 import {
   Eyebrow,
   Pill,
@@ -13,14 +19,21 @@ import {
 
 function JourneyDetailPage() {
   const { slug } = useParams();
-  const [entry, setEntry] = useState(null);
+  const [entry, setEntry] = useState(() =>
+    findJourneyEntry(slug, getFallbackJourneyEntries()),
+  );
   const [isMissing, setIsMissing] = useState(false);
 
   useEffect(() => {
     let isActive = true;
+    const fallbackEntry = findJourneyEntry(slug, getFallbackJourneyEntries());
+
+    // Show built-in content right away; the API version replaces it if present.
+    setEntry(fallbackEntry);
+    setIsMissing(false);
 
     const loadJourneyEntry = async () => {
-      const nextEntry = await fetchJourneyEntry(slug);
+      const nextEntry = (await fetchJourneyEntry(slug)) ?? fallbackEntry;
 
       if (!isActive) {
         return;
@@ -106,7 +119,7 @@ function JourneyDetailPage() {
       />
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.12fr)_minmax(280px,0.88fr)]">
-        <Reveal delay={0.05}>
+        <Reveal>
           <Surface className="overflow-hidden bg-[linear-gradient(180deg,rgba(255,255,255,0.94),rgba(255,255,255,0.74))]">
             <div className="space-y-4">
               <p className="m-0 text-[0.78rem] uppercase tracking-[0.18em] text-sand-100/60">
@@ -148,7 +161,6 @@ function JourneyDetailPage() {
         </Reveal>
 
         <Reveal
-          delay={0.1}
           className="grid gap-4 sm:grid-cols-3 xl:grid-cols-1"
         >
           <Surface className="bg-white/82 p-5 sm:p-6">
@@ -179,7 +191,7 @@ function JourneyDetailPage() {
       </div>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(280px,0.95fr)]">
-        <Reveal delay={0.14}>
+        <Reveal>
           <Surface>
             <Eyebrow>Milestone</Eyebrow>
             <h3 className="mt-4 font-display text-[clamp(2.2rem,4.2vw,3.8rem)] leading-[0.94] tracking-[-0.05em] text-sand-50">
@@ -191,7 +203,7 @@ function JourneyDetailPage() {
           </Surface>
         </Reveal>
 
-        <Reveal delay={0.18}>
+        <Reveal>
           <Surface>
             <Eyebrow>Deliverables and focus</Eyebrow>
             {entry.deliverables.length > 0 || entry.focus.length > 0 ? (
@@ -211,8 +223,38 @@ function JourneyDetailPage() {
         </Reveal>
       </div>
 
+      {entry.slug === "freelance-foundation" ? (
+        <section className="space-y-6" aria-labelledby="freelance-builds-title">
+          <Reveal>
+            <div className="space-y-3">
+              <Eyebrow>Built in this chapter</Eyebrow>
+              <h2
+                id="freelance-builds-title"
+                className="m-0 font-display text-[clamp(2.2rem,4.2vw,3.8rem)] leading-[0.94] tracking-[-0.05em] text-sand-50"
+              >
+                Freelance builds, recorded running
+              </h2>
+              <p className="m-0 max-w-[60ch] text-base leading-8 text-sand-100">
+                Three full-stack projects from this period, each open on
+                GitHub. The walkthroughs were recorded from the repositories
+                running locally on demo data.
+              </p>
+            </div>
+          </Reveal>
+          <div className="grid gap-8">
+            {freelanceProjects.map((project, index) => (
+              <FreelanceProjectCard
+                key={project.id}
+                project={project}
+                reverse={index % 2 === 1}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       <div className="grid gap-5 lg:grid-cols-3">
-        <Reveal delay={0.2}>
+        <Reveal>
           <Surface className="h-full">
             <Eyebrow>Narrative</Eyebrow>
             <h3 className="mt-4 font-display text-3xl leading-tight tracking-[-0.03em] text-sand-50">
@@ -224,7 +266,7 @@ function JourneyDetailPage() {
           </Surface>
         </Reveal>
 
-        <Reveal delay={0.24}>
+        <Reveal>
           <Surface className="h-full">
             <Eyebrow>Why it counts</Eyebrow>
             <h3 className="mt-4 font-display text-3xl leading-tight tracking-[-0.03em] text-sand-50">
@@ -236,7 +278,7 @@ function JourneyDetailPage() {
           </Surface>
         </Reveal>
 
-        <Reveal delay={0.28}>
+        <Reveal>
           <Surface className="h-full">
             <Eyebrow>Reference</Eyebrow>
             <h3 className="mt-4 font-display text-3xl leading-tight tracking-[-0.03em] text-sand-50">
@@ -264,7 +306,7 @@ function JourneyDetailPage() {
         </Reveal>
       </div>
 
-      <Reveal delay={0.32}>
+      <Reveal>
         <div className="flex flex-col gap-4 sm:flex-row">
           <Link className={primaryButtonClassName} to="/portfolio">
             Explore the portfolio

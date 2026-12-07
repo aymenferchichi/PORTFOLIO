@@ -2,25 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&display=swap");
-
-@font-face {
-  font-family: "Franklin Gothic Heavy Regular";
-  src: url("../public/fonts/franklin-gothic-heavy-regular.ttf")
-    format("truetype");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Franklin Gothic Regular";
-  src: url("../public/fonts/franklin-gothic-regular.ttf") format("truetype");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
 :root {
   --text-primary: #1d2a3d;
   --text-muted: rgba(81, 97, 120, 0.82);
@@ -145,5 +126,55 @@
       rgba(201, 138, 53, 0.9),
       rgba(222, 176, 113, 0.9)
     );
+  }
+}
+
+/* Scroll-in fade for <Reveal>, without JavaScript. */
+@keyframes reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal {
+      animation: reveal-in linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 35%;
+    }
+  }
+}
+
+/* Mobile menu open. */
+@keyframes menu-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.menu-drop,
+.enter-fade {
+  animation: menu-drop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .menu-drop,
+  .enter-fade {
+    animation: none;
   }
 }

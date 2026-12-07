@@ -1,23 +1,9 @@
 import clsx from "clsx";
-import { motion } from "framer-motion";
-
-const revealTransition = {
-  duration: 0.75,
-  ease: [0.22, 1, 0.36, 1],
-};
-
-export function Reveal({ children, className, delay = 0 }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 36 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.22 }}
-      transition={{ ...revealTransition, delay }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+// A gentle fade-up as the block scrolls into view, done in CSS (see
+// .reveal in index.css). Content is always visible where the browser lacks
+// scroll-driven animations or the visitor prefers reduced motion.
+export function Reveal({ children, className }) {
+  return <div className={clsx("reveal", className)}>{children}</div>;
 }
 
 export function Surface({ children, className }) {
@@ -66,11 +52,9 @@ export function SectionHeading({
   aside,
   className,
   titleClassName,
-  delay = 0,
 }) {
   return (
     <Reveal
-      delay={delay}
       className={clsx(
         "grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.38fr)] lg:items-center",
         className,

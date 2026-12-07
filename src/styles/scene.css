@@ -33,3 +33,34 @@
     min-height: 100vh;
   }
 }
+
+/* Loading label over the dark stage, from route load until the first frame.
+   The element itself is positioned by its own classes. */
+.drive-stage-fallback::after {
+  content: "Loading the drive…";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(10, 17, 24, 0.82);
+  color: #f5f9ff;
+  font: 600 0.78rem/1 var(--font-body);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  animation: drive-fallback-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes drive-fallback-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drive-stage-fallback::after {
+    animation: none;
+  }
+}

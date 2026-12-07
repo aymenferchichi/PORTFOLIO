@@ -1,11 +1,16 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
   Environment,
-  Html,
   PerformanceMonitor,
   PerspectiveCamera,
-  RoundedBox,
   Sky,
   Text,
   useCursor,
@@ -13,14 +18,13 @@ import {
 } from "@react-three/drei";
 import { useNavigate } from "react-router-dom";
 import * as THREE from "three";
-import { DRACOLoader } from "three-stdlib";
-import { buildJourneyScene } from "../data/journeyData";
+import { buildJourneyScene, getJourneySignCopy } from "../data/journeyData";
 
 const publicAssetBase = process.env.PUBLIC_URL || "";
 const resolvePublicAssetPath = (assetPath) => `${publicAssetBase}${assetPath}`;
-const cityModelPath = resolvePublicAssetPath("/models/city.glb.txt");
-const carModelPath = resolvePublicAssetPath("/models/car.glb.txt");
-const dracoDecoderPath = resolvePublicAssetPath("/draco/");
+// Meshopt-compressed models with WebP textures (no Draco decoder needed).
+const cityModelPath = resolvePublicAssetPath("/models/city-v2.glb.txt");
+const carModelPath = resolvePublicAssetPath("/models/car-v2.glb.txt");
 const environmentFiles = [
   "/textures/env/px.svg",
   "/textures/env/nx.svg",
@@ -32,12 +36,7 @@ const environmentFiles = [
 const textFontPath = resolvePublicAssetPath(
   "/fonts/franklin-gothic-regular.ttf",
 );
-const extendGltfLoader = (loader) => {
-  const dracoLoader = new DRACOLoader();
-  dracoLoader.setDecoderPath(dracoDecoderPath);
-  dracoLoader.setDecoderConfig({ type: "js" });
-  loader.setDRACOLoader(dracoLoader);
-};
+const idleRenderTimeoutMs = 4000;
 const cityBasePosition = [0, 0, -80];
 const cityRotation = [0, -Math.PI / 2, 0];
 const cityScale = 0.7;
@@ -55,11 +54,7 @@ const collisionReleaseMargin = 0.26;
 const signalLeadDistance = 0.08;
 const visibleSceneFrontZ = 18;
 const visibleSceneBackZ = -132;
-const cityFloorPattern = /(road|floor|ground|street|highway|lane|base)/i;
-
-function isCityFloorMesh(node) {
-  return cityFloorPattern.test(node.name || "");
-}
+const smallCityDetailRadius = 0.18;
 
 function createLambertCityMaterial(material) {
   const lambertMaterial = new THREE.MeshLambertMaterial({
@@ -81,6 +76,49 @@ const unitBoxGeometry = new THREE.BoxGeometry(1, 1, 1);
 const unitPlaneGeometry = new THREE.PlaneGeometry(1, 1);
 const unitPoleGeometry = new THREE.CylinderGeometry(0.08, 0.08, 1, 8);
 const unitLampGeometry = new THREE.SphereGeometry(1, 10, 8);
+
+// Flat or extruded rounded rectangles for the sign panels, centred on the
+// origin (extruded ones span z = -depth/2 .. depth/2). Cached by size.
+const roundedPanelGeometryCache = new Map();
+
+function getRoundedPanelGeometry(width, height, radius, depth = 0) {
+  const key = [width, height, radius, depth].map((v) => v.toFixed(3)).join("|");
+  const cached = roundedPanelGeometryCache.get(key);
+
+  if (cached) {
+    return cached;
+  }
+
+  const r = Math.min(radius, width / 2, height / 2);
+  const x = -width / 2;
+  const y = -height / 2;
+  const shape = new THREE.Shape();
+  shape.moveTo(x + r, y);
+  shape.lineTo(x + width - r, y);
+  shape.absarc(x + width - r, y + r, r, -Math.PI / 2, 0, false);
+  shape.lineTo(x + width, y + height - r);
+  shape.absarc(x + width - r, y + height - r, r, 0, Math.PI / 2, false);
+  shape.lineTo(x + r, y + height);
+  shape.absarc(x + r, y + height - r, r, Math.PI / 2, Math.PI, false);
+  shape.lineTo(x, y + r);
+  shape.absarc(x + r, y + r, r, Math.PI, Math.PI * 1.5, false);
+
+  const geometry =
+    depth > 0
+      ? new THREE.ExtrudeGeometry(shape, {
+          depth,
+          bevelEnabled: false,
+          curveSegments: 8,
+        })
+      : new THREE.ShapeGeometry(shape, 8);
+
+  if (depth > 0) {
+    geometry.translate(0, 0, -depth / 2);
+  }
+
+  roundedPanelGeometryCache.set(key, geometry);
+  return geometry;
+}
 
 function AdaptiveMaterial({
   simplified,
@@ -446,25 +484,47 @@ function MilestoneCard({
   const resolvedPosition =
     positionOverride || resolveMilestonePosition(milestone, layout);
   const isTransparent = opacity < 0.999;
-  const signBlue = isActive ? "#0f76be" : "#0b5f9d";
-  const signBlueInner = isActive ? "#4e89bf" : "#3f7eb6";
-  const signBorder = "#f8fbff";
+  const sign = getJourneySignCopy(milestone);
+  const signBlue = isActive ? "#0d70b8" : "#0a5a96";
+  const signFrame = "#e9eef4";
+  const signStroke = "#f8fbff";
   const postColor = "#b5b5bb";
-  const badgeLabel = milestone.eyebrow || "Journey stop";
+  const accent = milestone.accent || "#f0d6a4";
   const topPanelHeight = layout.height * 0.72;
-  const lowerPanelHeight = layout.height * 0.26;
-  const lowerPanelWidth = layout.width * 0.96;
+  const lowerPanelHeight = layout.height * 0.24;
+  const lowerPanelWidth = layout.width * 0.8;
   const topPanelY = 0.58 + cardLift;
-  const lowerPanelY = -1.1 + cardLift;
+  const lowerPanelY = -1.08 + cardLift;
   const poleHeight = layout.height * 1.9;
   const poleY = -1.36 + cardLift;
   const poleOffset = layout.width * 0.28;
   const postCapY = topPanelY + topPanelHeight * 0.5 + 0.18;
   const postBaseY = poleY - poleHeight * 0.5 + 0.22;
-  const topTextLeft = -layout.width * 0.34;
-  const yearY = topPanelY + 0.46;
-  const titleY = topPanelY + 0.02;
-  const detailY = topPanelY - 0.6;
+  // Everything on the face is centred on x = 0 and laid out from the panel
+  // centre, so the copy stays balanced whatever its length.
+  const faceZ = 0.1;
+  const textZ = faceZ + 0.03;
+  const strokeInset = 0.12;
+  const textWidth = layout.width - 0.8;
+  const badgeY = topPanelY + topPanelHeight * 0.3;
+  const titleY = topPanelY + topPanelHeight * 0.06;
+  const dividerY = topPanelY - topPanelHeight * 0.1;
+  const taglineY = topPanelY - topPanelHeight * 0.27;
+  const badgeWidth = Math.max(0.9, String(milestone.year).length * 0.19 + 0.42);
+  const badgeHeight = 0.38;
+  // Titles stay on one line: shrink long ones instead of wrapping.
+  const titleFontSize = Math.min(
+    layout.titleFontSize * 1.18,
+    textWidth / (Math.max(sign.title.length, 1) * 0.5),
+  );
+  const panelMaterialProps = {
+    transparent: isTransparent,
+    opacity,
+  };
+  const PanelMaterial = simplified
+    ? "meshBasicMaterial"
+    : "meshStandardMaterial";
+  const litProps = simplified ? {} : { roughness: 0.48, metalness: 0.1 };
 
   return (
     <group
@@ -556,188 +616,187 @@ function MilestoneCard({
         </>
       ) : null}
 
-      {simplified ? (
-        <>
-          <mesh
-            geometry={unitPlaneGeometry}
-            position={[0, topPanelY, -0.012]}
-            scale={[layout.width + 0.08, topPanelHeight + 0.08, 1]}
-          >
-            <meshBasicMaterial
-              color={signBorder}
-              transparent={isTransparent}
-              opacity={opacity}
-            />
-          </mesh>
-
-          <mesh
-            geometry={unitPlaneGeometry}
-            position={[0, topPanelY, 0.01]}
-            scale={[layout.width, topPanelHeight, 1]}
-          >
-            <meshBasicMaterial
-              color={signBlue}
-              transparent={isTransparent}
-              opacity={opacity}
-            />
-          </mesh>
-
-          <mesh
-            geometry={unitPlaneGeometry}
-            position={[0, lowerPanelY, -0.012]}
-            scale={[lowerPanelWidth + 0.05, lowerPanelHeight + 0.05, 1]}
-          >
-            <meshBasicMaterial
-              color={signBorder}
-              transparent={isTransparent}
-              opacity={opacity}
-            />
-          </mesh>
-
-          <mesh
-            geometry={unitPlaneGeometry}
-            position={[0, lowerPanelY, 0.01]}
-            scale={[lowerPanelWidth, lowerPanelHeight, 1]}
-          >
-            <meshBasicMaterial
-              color={signBlue}
-              transparent={isTransparent}
-              opacity={opacity}
-            />
-          </mesh>
-        </>
-      ) : (
-        <>
-          <RoundedBox
-            args={[layout.width + 0.08, topPanelHeight + 0.08, 0]}
-            radius={0.22}
-            smoothness={4}
-            position={[0, topPanelY, -0.01]}
-          >
-            <meshStandardMaterial
-              color={signBorder}
-              roughness={0.52}
-              metalness={0.08}
-              transparent={isTransparent}
-              opacity={opacity}
-            />
-          </RoundedBox>
-
-          <RoundedBox
-            args={[layout.width, topPanelHeight, 0.2]}
-            radius={0.2}
-            smoothness={4}
-            position={[0, topPanelY, 0.01]}
-          >
-            <meshStandardMaterial
-              color={signBlue}
-              roughness={0.46}
-              metalness={0.12}
-              envMapIntensity={1.1}
-              transparent={isTransparent}
-              opacity={opacity}
-            />
-          </RoundedBox>
-
-          <RoundedBox
-            args={[layout.width * 0.92, topPanelHeight * 0.9, 0.05]}
-            radius={0.18}
-            smoothness={4}
-            position={[0, topPanelY, 0.08]}
-          >
-            <meshBasicMaterial
-              color={signBlueInner}
-              transparent
-              opacity={opacity * 0.14}
-            />
-          </RoundedBox>
-
-          <RoundedBox
-            args={[lowerPanelWidth + 0.05, lowerPanelHeight + 0.05, 0]}
-            radius={0.16}
-            smoothness={4}
-            position={[0, lowerPanelY, -0.01]}
-          >
-            <meshStandardMaterial
-              color={signBorder}
-              roughness={0.52}
-              metalness={0.08}
-              transparent={isTransparent}
-              opacity={opacity}
-            />
-          </RoundedBox>
-
-          <RoundedBox
-            args={[lowerPanelWidth, lowerPanelHeight, 0.18]}
-            radius={0.15}
-            smoothness={4}
-            position={[0, lowerPanelY, 0.01]}
-          >
-            <meshStandardMaterial
-              color={signBlue}
-              roughness={0.46}
-              metalness={0.12}
-              transparent={isTransparent}
-              opacity={opacity}
-            />
-          </RoundedBox>
-        </>
-      )}
-
+      {/* Main panel: white frame, blue face, inset white stroke. */}
+      <mesh
+        geometry={getRoundedPanelGeometry(
+          layout.width + 0.14,
+          topPanelHeight + 0.14,
+          0.26,
+          0.12,
+        )}
+        position={[0, topPanelY, faceZ - 0.1]}
+      >
+        <PanelMaterial
+          color={signFrame}
+          {...litProps}
+          {...panelMaterialProps}
+        />
+      </mesh>
+      <mesh
+        geometry={getRoundedPanelGeometry(
+          layout.width,
+          topPanelHeight,
+          0.2,
+          0.16,
+        )}
+        position={[0, topPanelY, faceZ - 0.08]}
+      >
+        <PanelMaterial color={signBlue} {...litProps} {...panelMaterialProps} />
+      </mesh>
       {!minimal ? (
-        <Text
-          position={[0, lowerPanelY, 0.24]}
-          anchorX="center"
-          anchorY="middle"
-          font={textFontPath}
-          fontSize={layout.detailFontSize * 0.8}
-          color="#f5f9ff"
-          maxWidth={lowerPanelWidth - 0.3}
-          fillOpacity={opacity}
-        >
-          {badgeLabel}
-        </Text>
+        <>
+          <mesh
+            geometry={getRoundedPanelGeometry(
+              layout.width - strokeInset * 2,
+              topPanelHeight - strokeInset * 2,
+              0.12,
+            )}
+            position={[0, topPanelY, faceZ + 0.004]}
+          >
+            <meshBasicMaterial
+              color={signStroke}
+              transparent={isTransparent}
+              opacity={opacity}
+            />
+          </mesh>
+          <mesh
+            geometry={getRoundedPanelGeometry(
+              layout.width - strokeInset * 2 - 0.08,
+              topPanelHeight - strokeInset * 2 - 0.08,
+              0.09,
+            )}
+            position={[0, topPanelY, faceZ + 0.008]}
+          >
+            <meshBasicMaterial
+              color={signBlue}
+              transparent={isTransparent}
+              opacity={opacity}
+            />
+          </mesh>
+        </>
       ) : null}
 
+      {/* Year badge in the milestone's accent colour. */}
+      <mesh
+        geometry={getRoundedPanelGeometry(badgeWidth, badgeHeight, 0.19)}
+        position={[0, badgeY, faceZ + 0.014]}
+      >
+        <meshBasicMaterial
+          color={accent}
+          transparent={isTransparent}
+          opacity={opacity}
+        />
+      </mesh>
       <Text
-        position={[topTextLeft, yearY, 0.24]}
-        anchorX="left"
+        position={[0, badgeY, textZ]}
+        anchorX="center"
         anchorY="middle"
+        textAlign="center"
         font={textFontPath}
-        fontSize={layout.yearFontSize}
-        color="#f7fbff"
-        maxWidth={layout.maxWidth}
+        fontSize={layout.yearFontSize * 0.74}
+        letterSpacing={0.06}
+        color="#13263a"
         fillOpacity={opacity}
       >
-        {milestone.year}
+        {String(milestone.year).toUpperCase()}
       </Text>
+
       <Text
-        position={[topTextLeft, titleY, 0.24]}
-        anchorX="left"
+        position={[0, titleY, textZ]}
+        anchorX="center"
         anchorY="middle"
+        textAlign="center"
+        whiteSpace="nowrap"
         font={textFontPath}
-        fontSize={layout.titleFontSize}
+        fontSize={titleFontSize}
         color="#ffffff"
-        maxWidth={layout.maxWidth}
+        outlineWidth={titleFontSize * 0.012}
+        outlineColor="#ffffff"
         fillOpacity={opacity}
+        outlineOpacity={opacity}
       >
-        {milestone.title}
+        {sign.title}
       </Text>
-      {!minimal ? (
-        <Text
-          position={[topTextLeft, detailY, 0.24]}
-          anchorX="left"
-          anchorY="middle"
-          font={textFontPath}
-          fontSize={layout.detailFontSize}
-          lineHeight={1.4}
-          color={isActive ? "#eff7ff" : "#dceaf7"}
-          maxWidth={layout.maxWidth * 0.92}
-          fillOpacity={opacity}
-        >
-          {milestone.detail}
-        </Text>
-      ) : null}
+
+        <>
+          <mesh
+            geometry={unitPlaneGeometry}
+            position={[0, dividerY, faceZ + 0.014]}
+            scale={[layout.width * 0.22, 0.03, 1]}
+          >
+            <meshBasicMaterial
+              color={accent}
+              transparent={isTransparent}
+              opacity={opacity}
+            />
+          </mesh>
+          <Text
+            position={[0, taglineY, textZ]}
+            anchorX="center"
+            anchorY="middle"
+            textAlign="center"
+            font={textFontPath}
+            fontSize={layout.detailFontSize * 1.12}
+            lineHeight={1.35}
+            color={isActive ? "#f2f8ff" : "#dbe9f6"}
+            maxWidth={layout.width * 0.68}
+            fillOpacity={opacity}
+          >
+            {sign.tagline}
+          </Text>
+        </>
+
+      {/* Footer plate: white with blue lettering, like a supplementary sign. */}
+        <>
+          <mesh
+            geometry={getRoundedPanelGeometry(
+              lowerPanelWidth + 0.1,
+              lowerPanelHeight + 0.1,
+              0.18,
+              0.1,
+            )}
+            position={[0, lowerPanelY, faceZ - 0.09]}
+          >
+            <PanelMaterial
+              color={signBlue}
+              {...litProps}
+              {...panelMaterialProps}
+            />
+          </mesh>
+          <mesh
+            geometry={getRoundedPanelGeometry(
+              lowerPanelWidth,
+              lowerPanelHeight,
+              0.13,
+              0.12,
+            )}
+            position={[0, lowerPanelY, faceZ - 0.07]}
+          >
+            <PanelMaterial
+              color={signStroke}
+              {...litProps}
+              {...panelMaterialProps}
+            />
+          </mesh>
+          <Text
+            position={[0, lowerPanelY, textZ]}
+            anchorX="center"
+            anchorY="middle"
+            textAlign="center"
+            whiteSpace="nowrap"
+            font={textFontPath}
+            fontSize={Math.min(
+              layout.detailFontSize * 0.98,
+              (lowerPanelWidth - 0.4) /
+                (Math.max(sign.footer.length, 1) * 0.48),
+            )}
+            letterSpacing={0.02}
+            color={signBlue}
+            fillOpacity={opacity}
+          >
+            {sign.footer}
+          </Text>
+        </>
     </group>
   );
 }
@@ -1175,7 +1234,7 @@ function ImpactRebuildBurst({ impact, onComplete, positionOverride }) {
 }
 
 function PlaceholderVehicle() {
-  const { scene } = useGLTF(carModelPath, false, true, extendGltfLoader);
+  const { scene } = useGLTF(carModelPath, false, true);
 
   const carScene = useMemo(() => {
     const clonedScene = scene.clone(true);
@@ -1183,7 +1242,12 @@ function PlaceholderVehicle() {
     clonedScene.traverse((node) => {
       if (node.isMesh) {
         node.castShadow = false;
-        node.receiveShadow = true;
+        node.receiveShadow = false;
+
+        // Clone before tweaking so remounts don't compound edits on the cached GLTF materials.
+        if (node.material && !Array.isArray(node.material)) {
+          node.material = node.material.clone();
+        }
 
         if (node.material && "envMapIntensity" in node.material) {
           node.material.envMapIntensity = 1.35;
@@ -1212,100 +1276,89 @@ function PlaceholderVehicle() {
 }
 
 function useCityEnvironment(qualityTier = 0) {
-  const { scene } = useGLTF(cityModelPath, false, true, extendGltfLoader);
-  const useCompactScene = qualityTier >= 2;
+  const { scene } = useGLTF(cityModelPath, false, true);
+  const hideSmallDetails = qualityTier >= 2;
 
-  const { cityScenes, segmentLength } = useMemo(() => {
-    const createCityScene = () => {
-      const clonedScene = scene.clone(true);
+  // Built once per model: quality changes only toggle visibility, so a slow
+  // device stepping down never pays for re-cloning the whole city.
+  const { cityScenes, segmentLength, smallDetailMeshes, cityMaterials } =
+    useMemo(() => {
+      const lambertBySource = new Map();
+      const toLambert = (material) => {
+        if (
+          !material?.isMeshStandardMaterial &&
+          !material?.isMeshPhysicalMaterial
+        ) {
+          return material;
+        }
 
-      clonedScene.traverse((node) => {
-        if (node.isMesh) {
-          const shouldReceiveShadow = isCityFloorMesh(node) && !useCompactScene;
+        if (!lambertBySource.has(material)) {
+          lambertBySource.set(material, createLambertCityMaterial(material));
+        }
+
+        return lambertBySource.get(material);
+      };
+      const detailMeshes = [];
+
+      const createCityScene = () => {
+        const clonedScene = scene.clone(true);
+
+        clonedScene.traverse((node) => {
+          if (!node.isMesh) {
+            return;
+          }
 
           node.castShadow = false;
-          node.receiveShadow = shouldReceiveShadow;
+          node.receiveShadow = false;
+          node.material = Array.isArray(node.material)
+            ? node.material.map(toLambert)
+            : toLambert(node.material);
 
-          if (Array.isArray(node.material)) {
-            node.material = node.material.map((material) => {
-              if (
-                material?.isMeshStandardMaterial ||
-                material?.isMeshPhysicalMaterial
-              ) {
-                return createLambertCityMaterial(material);
-              }
-
-              return material;
-            });
-          } else if (
-            node.material?.isMeshStandardMaterial ||
-            node.material?.isMeshPhysicalMaterial
-          ) {
-            node.material = createLambertCityMaterial(node.material);
-          }
-
-          if (qualityTier >= 1) {
-            if (node.geometry) {
-              if (!node.geometry.boundingSphere) {
-                node.geometry.computeBoundingSphere();
-              }
-
-              const detailRadius = node.geometry.boundingSphere?.radius ?? 1;
-
-              if (qualityTier >= 2 && detailRadius < 0.18) {
-                node.visible = false;
-                return;
-              }
+          if (node.geometry) {
+            if (!node.geometry.boundingSphere) {
+              node.geometry.computeBoundingSphere();
             }
 
-            const materials = Array.isArray(node.material)
-              ? node.material
-              : node.material
-                ? [node.material]
-                : [];
-
-            materials.forEach((material) => {
-              if (!material) {
-                return;
-              }
-
-              if ("envMapIntensity" in material) {
-                material.envMapIntensity = qualityTier >= 2 ? 0.05 : 0.12;
-              }
-
-              if ("metalness" in material) {
-                material.metalness = Math.min(material.metalness, 0.08);
-              }
-
-              if ("roughness" in material) {
-                material.roughness = Math.max(material.roughness, 0.92);
-              }
-
-              if ("toneMapped" in material) {
-                material.toneMapped = true;
-              }
-            });
+            if (
+              (node.geometry.boundingSphere?.radius ?? 1) <
+              smallCityDetailRadius
+            ) {
+              detailMeshes.push(node);
+            }
           }
-        }
-      });
+        });
 
-      clonedScene.rotation.set(...cityRotation);
-      clonedScene.scale.setScalar(cityScale);
+        clonedScene.rotation.set(...cityRotation);
+        clonedScene.scale.setScalar(cityScale);
 
-      return clonedScene;
-    };
+        return clonedScene;
+      };
 
-    const primaryScene = createCityScene();
-    const secondaryScene = createCityScene();
-    const bounds = new THREE.Box3().setFromObject(primaryScene);
-    const size = bounds.getSize(new THREE.Vector3());
-    const derivedSegmentLength = Math.max(size.x, size.z, 120);
+      const primaryScene = createCityScene();
+      const secondaryScene = createCityScene();
+      const bounds = new THREE.Box3().setFromObject(primaryScene);
+      const size = bounds.getSize(new THREE.Vector3());
 
-    return {
-      cityScenes: [primaryScene, secondaryScene],
-      segmentLength: derivedSegmentLength,
-    };
-  }, [qualityTier, scene, useCompactScene]);
+      return {
+        cityScenes: [primaryScene, secondaryScene],
+        segmentLength: Math.max(size.x, size.z, 120),
+        smallDetailMeshes: detailMeshes,
+        cityMaterials: [...lambertBySource.values()],
+      };
+    }, [scene]);
+
+  useEffect(() => {
+    smallDetailMeshes.forEach((mesh) => {
+      mesh.visible = !hideSmallDetails;
+    });
+  }, [hideSmallDetails, smallDetailMeshes]);
+
+  useEffect(
+    () => () => {
+      cityMaterials.forEach((material) => material.dispose());
+    },
+    [cityMaterials],
+  );
 
   return { cityScenes, segmentLength };
 }
@@ -1411,8 +1464,8 @@ function RoadScene({
   const [impactStates, setImpactStates] = useState([]);
   const [removedMilestoneIds, setRemovedMilestoneIds] = useState([]);
   const impactIdsRef = useRef(new Set());
+  const restoredHitIdsRef = useRef(new Set());
   const impactTimeoutsRef = useRef([]);
-  const previousTravelOffsetRef = useRef(0);
   const cullNodesRef = useRef(new Map());
   const isMobileViewport = size.width < 640;
   const useBalancedScene = isMobileViewport || qualityTier >= 1;
@@ -1433,6 +1486,7 @@ function RoadScene({
     setImpactStates([]);
     setRemovedMilestoneIds([]);
     impactIdsRef.current = new Set();
+    restoredHitIdsRef.current = new Set();
 
     impactTimeoutsRef.current.forEach((timeoutId) => {
       window.clearTimeout(timeoutId);
@@ -1450,6 +1504,7 @@ function RoadScene({
 
   const completeImpact = (impactId) => {
     impactIdsRef.current.delete(impactId);
+    restoredHitIdsRef.current.delete(impactId);
     setImpactStates((current) =>
       current.filter((impact) => impact.id !== impactId),
     );
@@ -1459,6 +1514,20 @@ function RoadScene({
   };
 
   const completeRebuild = (impactId) => {
+    const impact = impactStates.find((state) => state.id === impactId);
+    const worldZ = worldRef.current?.position.z ?? 0;
+
+    if (
+      impact &&
+      impact.localPosition[2] + worldZ + cardDepth * 0.5 >= collisionFrontZ
+    ) {
+      impactIdsRef.current.delete(impactId);
+      setImpactStates((current) =>
+        current.filter((state) => state.id !== impactId),
+      );
+      return;
+    }
+
     setImpactStates((current) =>
       current.map((impact) =>
         impact.id === impactId
@@ -1490,13 +1559,16 @@ function RoadScene({
           cardWorldZ <= visibleSceneFrontZ && cardWorldZ >= visibleSceneBackZ;
       });
 
-      const isReversing = travelOffset < previousTravelOffsetRef.current;
-      const isAdvancing = travelOffset > previousTravelOffsetRef.current;
-      previousTravelOffsetRef.current = travelOffset;
-
-      if (isAdvancing) {
+      // Every check below uses where each card actually is (the eased world
+      // position), not which way the visitor last scrolled. The world keeps
+      // gliding for a moment after the scroll stops, so a scroll-direction
+      // check missed cards that came back into view during that glide.
+      {
         const restoredCollision = impactStates.find((impact) => {
-          if (impact.stage !== "restored") {
+          if (
+            (impact.stage !== "restored" && impact.stage !== "refading") ||
+            restoredHitIdsRef.current.has(impact.id)
+          ) {
             return false;
           }
 
@@ -1509,6 +1581,8 @@ function RoadScene({
         });
 
         if (restoredCollision) {
+          // State updates land a frame or two later; don't hit it twice.
+          restoredHitIdsRef.current.add(restoredCollision.id);
           setImpactStates((current) =>
             current.map((impact) =>
               impact.id === restoredCollision.id
@@ -1543,7 +1617,6 @@ function RoadScene({
           }, hitStopDurationMs);
 
           impactTimeoutsRef.current.push(timeoutId);
-          previousTravelOffsetRef.current = travelOffset;
           return;
         }
       }
@@ -1607,51 +1680,57 @@ function RoadScene({
         impactTimeoutsRef.current.push(timeoutId);
       }
 
-      if (isReversing) {
-        const nextRebuild = allMilestones.find((milestone) => {
-          if (
-            !removedMilestoneIds.includes(milestone.id) ||
-            impactIdsRef.current.has(milestone.id)
-          ) {
-            return false;
-          }
+      // Rebuild every shattered card that is back in front of the car, all in
+      // the same frame, so a fast scroll back restores each one it passes.
+      const rebuilds = allMilestones.filter((milestone) => {
+        if (
+          !removedMilestoneIds.includes(milestone.id) ||
+          impactIdsRef.current.has(milestone.id)
+        ) {
+          return false;
+        }
 
-          const cardWorldZ =
-            milestone.position[2] + worldRef.current.position.z;
-          return (
-            cardWorldZ + cardDepth * 0.5 <=
-            collisionFrontZ - collisionReleaseMargin
-          );
-        });
+        const cardWorldZ = milestone.position[2] + worldRef.current.position.z;
+        return (
+          cardWorldZ + cardDepth * 0.5 <=
+          collisionFrontZ - collisionReleaseMargin
+        );
+      });
 
-        if (nextRebuild) {
-          impactIdsRef.current.add(nextRebuild.id);
+      if (rebuilds.length > 0) {
+        const nextImpacts = rebuilds.map((milestone) => {
+          impactIdsRef.current.add(milestone.id);
 
           const resolvedPosition = resolveMilestonePosition(
-            nextRebuild,
+            milestone,
             cardLayout,
           );
-          setImpactStates((current) => [
-            ...current,
-            {
-              id: nextRebuild.id,
-              milestone: nextRebuild,
-              layout: { ...cardLayout },
-              worldPosition: [
-                resolvedPosition[0],
-                resolvedPosition[1],
-                nextRebuild.position[2] + worldRef.current.position.z,
-              ],
-              localPosition: [
-                resolvedPosition[0],
-                resolvedPosition[1],
-                nextRebuild.position[2],
-              ],
-              detailLevel: cardDetailLevel,
-              stage: reducedMotion ? "refading" : "rebuilding",
-            },
-          ]);
-        }
+
+          return {
+            id: milestone.id,
+            milestone,
+            layout: { ...cardLayout },
+            worldPosition: [
+              resolvedPosition[0],
+              resolvedPosition[1],
+              milestone.position[2] + worldRef.current.position.z,
+            ],
+            localPosition: [
+              resolvedPosition[0],
+              resolvedPosition[1],
+              milestone.position[2],
+            ],
+            detailLevel: cardDetailLevel,
+            stage: reducedMotion ? "refading" : "rebuilding",
+          };
+        });
+
+        setImpactStates((current) => [
+          ...current.filter(
+            (impact) => !nextImpacts.some((next) => next.id === impact.id),
+          ),
+          ...nextImpacts,
+        ]);
       }
     }
   }, -1);
@@ -1867,50 +1946,14 @@ function RoadScene({
   );
 }
 
-function SceneLoader() {
-  return (
-    <Html center>
-      <div
-        style={{
-          minWidth: "220px",
-          padding: "16px 18px",
-          borderRadius: "18px",
-          border: "1px solid rgba(255,255,255,0.14)",
-          background: "rgba(10, 17, 24, 0.82)",
-          backdropFilter: "blur(10px)",
-          boxShadow: "0 20px 50px rgba(0, 0, 0, 0.28)",
-          color: "#f5f9ff",
-          textAlign: "center",
-          fontFamily:
-            '"Franklin Gothic Medium", "Arial Narrow", Arial, sans-serif',
-        }}
-      >
-        <div
-          style={{
-            width: "36px",
-            height: "36px",
-            margin: "0 auto 12px",
-            borderRadius: "999px",
-            border: "3px solid rgba(255,255,255,0.18)",
-            borderTopColor: "#7fd1ff",
-            animation: "drive-loader-spin 0.9s linear infinite",
-          }}
-        />
-        <div
-          style={{
-            fontSize: "0.78rem",
-            letterSpacing: "0.12em",
-            textTransform: "uppercase",
-          }}
-        >
-          Loading scene
-        </div>
-        <div style={{ marginTop: "6px", fontSize: "0.9rem", opacity: 0.78 }}>
-          Preparing models and road signs...
-        </div>
-      </div>
-    </Html>
-  );
+// Rendered inside the Suspense boundary: it mounts only once the models,
+// textures, and fonts are ready, and tells the page to drop its loader.
+function SceneReadySignal({ onReady }) {
+  useEffect(() => {
+    onReady();
+  }, [onReady]);
+
+  return null;
 }
 
 function DriveExperience({
@@ -1923,10 +1966,21 @@ function DriveExperience({
 }) {
   const [sceneProfile, setSceneProfile] = useState(() => detectSceneProfile());
   const [adaptiveQualityPenalty, setAdaptiveQualityPenalty] = useState(0);
+  const [isRendering, setIsRendering] = useState(true);
+  const [isSceneReady, setIsSceneReady] = useState(false);
+  const markSceneReady = useCallback(() => setIsSceneReady(true), []);
 
   useEffect(() => {
     const updateSceneProfile = () => {
-      setSceneProfile(detectSceneProfile());
+      const nextProfile = detectSceneProfile();
+
+      // Only re-render the canvas when the profile actually changes.
+      setSceneProfile((current) =>
+        current.qualityTier === nextProfile.qualityTier &&
+        current.isMobileViewport === nextProfile.isMobileViewport
+          ? current
+          : nextProfile,
+      );
     };
 
     updateSceneProfile();
@@ -1934,6 +1988,52 @@ function DriveExperience({
 
     return () => {
       window.removeEventListener("resize", updateSceneProfile);
+    };
+  }, []);
+
+  // Render continuously only while the visitor interacts; when idle the
+  // canvas switches to on-demand rendering so the GPU can rest.
+  useEffect(() => {
+    let timeoutId = null;
+    const wake = () => {
+      setIsRendering(true);
+      window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(
+        () => setIsRendering(false),
+        idleRenderTimeoutMs,
+      );
+    };
+    const wakeEvents = [
+      "scroll",
+      "wheel",
+      "pointermove",
+      "pointerdown",
+      "touchmove",
+      "keydown",
+      "resize",
+    ];
+
+    // A tab loaded in the background never painted, so redraw when it shows.
+    const wakeWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        wake();
+      }
+    };
+
+    wake();
+    wakeEvents.forEach((eventName) =>
+      window.addEventListener(eventName, wake, { passive: true }),
+    );
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wakeWhenVisible);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      wakeEvents.forEach((eventName) =>
+        window.removeEventListener(eventName, wake),
+      );
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wakeWhenVisible);
     };
   }, []);
 
@@ -1957,13 +2057,9 @@ function DriveExperience({
 
   return (
     <>
-      <style>
-        {
-          "@keyframes drive-loader-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }"
-        }
-      </style>
       <Canvas
         dpr={canvasDpr}
+        frameloop={isRendering ? "always" : "demand"}
         shadows={false}
         performance={{ min: 0.5, debounce: 200 }}
         gl={{
@@ -1974,19 +2070,24 @@ function DriveExperience({
           powerPreference: "high-performance",
         }}
       >
-        <Suspense fallback={<SceneLoader />}>
-          <PerformanceMonitor
-            flipflops={2}
-            bounds={() => [45, 58]}
-            onDecline={() => {
-              setAdaptiveQualityPenalty((current) =>
-                Math.min(current + 1, Math.max(0, 2 - baseQualityTier)),
-              );
-            }}
-            onIncline={() => {
-              setAdaptiveQualityPenalty((current) => Math.max(current - 1, 0));
-            }}
-          />
+        <Suspense fallback={null}>
+          {/* Remounted per active burst so idle gaps never read as low FPS. */}
+          {isRendering ? (
+            <PerformanceMonitor
+              flipflops={2}
+              bounds={() => [45, 58]}
+              onDecline={() => {
+                setAdaptiveQualityPenalty((current) =>
+                  Math.min(current + 1, Math.max(0, 2 - baseQualityTier)),
+                );
+              }}
+              onIncline={() => {
+                setAdaptiveQualityPenalty((current) =>
+                  Math.max(current - 1, 0),
+                );
+              }}
+            />
+          ) : null}
           <RoadScene
             progressRef={progressRef}
             sceneData={resolvedSceneData}
@@ -1996,13 +2097,21 @@ function DriveExperience({
             signalStateById={signalStateById}
             qualityTier={qualityTier}
           />
+          <SceneReadySignal onReady={markSceneReady} />
         </Suspense>
       </Canvas>
+      {isSceneReady ? null : (
+        <div
+          className="drive-stage-fallback pointer-events-none absolute inset-0"
+          role="status"
+          aria-label="Loading the 3D drive"
+        />
+      )}
     </>
   );
 }
 
-useGLTF.preload(cityModelPath, false, true, extendGltfLoader);
-useGLTF.preload(carModelPath, false, true, extendGltfLoader);
+useGLTF.preload(cityModelPath, false, true);
+useGLTF.preload(carModelPath, false, true);
 
 export default DriveExperience;

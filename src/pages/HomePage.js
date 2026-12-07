@@ -1,29 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { motion, useAnimationControls } from "framer-motion";
+import { Mouse } from "lucide-react";
 import { Link } from "react-router-dom";
 import DriveExperience from "../components/DriveExperience";
-import {
-  Eyebrow,
-} from "../components/SitePrimitives";
 import {
   buildJourneyScene,
   calculateScrollRunway,
   fetchJourneyEntries,
+  getFallbackJourneyEntries,
+  isSameJourneyList,
 } from "../data/journeyData";
 
 const stopDurationMs = 2000;
 const stopReadableFrontZ = -5;
 
-const shakeKeyframes = {
-  x: [0, -7, 6, -5, 4, -2, 0],
-  y: [0, 3, -2, 2, -1, 0, 0],
-  rotate: [0, -0.35, 0.28, -0.22, 0.12, -0.08, 0],
-};
-const shakeTransition = {
-  duration: 0.46,
-  ease: [0.22, 1, 0.36, 1],
-  times: [0, 0.16, 0.34, 0.5, 0.68, 0.84, 1],
-};
+// Camera shake when the car hits a sign (Web Animations API).
+const shakeKeyframes = [
+  [0, 0, 0, 0],
+  [-7, 3, -0.35, 0.16],
+  [6, -2, 0.28, 0.34],
+  [-5, 2, -0.22, 0.5],
+  [4, -1, 0.12, 0.68],
+  [-2, 0, -0.08, 0.84],
+  [0, 0, 0, 1],
+].map(([x, y, rotate, offset]) => ({
+  transform: `translate(${x}px, ${y}px) rotate(${rotate}deg)`,
+  offset,
+}));
+const shakeTiming = { duration: 460, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 
 function usePrefersReducedMotion() {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -54,6 +57,7 @@ function usePrefersReducedMotion() {
 
 function HomePage() {
   const heroRef = useRef(null);
+  const stageRef = useRef(null);
   const scrollLockRef = useRef({
     active: false,
     id: null,
@@ -68,7 +72,7 @@ function HomePage() {
   const progressRef = useRef({ value: 0 });
   const progressBarRef = useRef(null);
   const progressTrackRef = useRef(null);
-  const [journeys, setJourneys] = useState([]);
+  const [journeys, setJourneys] = useState(getFallbackJourneyEntries);
   const [isSkipVisible, setIsSkipVisible] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(
     typeof window !== "undefined" ? window.innerWidth < 640 : false,
@@ -76,8 +80,14 @@ function HomePage() {
   const [activeStopId, setActiveStopId] = useState(null);
   const [releasedStopIds, setReleasedStopIds] = useState([]);
   const prefersReducedMotion = usePrefersReducedMotion();
-  const shakeControls = useAnimationControls();
-  const sceneData = useMemo(() => buildJourneyScene(journeys), [journeys]);
+  // The road tells the career story; project case studies live on /portfolio.
+  const sceneData = useMemo(() => {
+    const careerEntries = journeys.filter(
+      (entry) => entry.subcategory !== "projects",
+    );
+
+    return buildJourneyScene(careerEntries.length > 0 ? careerEntries : journeys);
+  }, [journeys]);
   const firstMilestoneId = sceneData.allMilestones[0]?.id ?? null;
   const lastMilestoneId = sceneData.allMilestones.at(-1)?.id ?? null;
   const releasedStopIdSet = useMemo(
@@ -112,8 +122,7 @@ function HomePage() {
       return;
     }
 
-    shakeControls.set({ x: 0, y: 0, rotate: 0 });
-    shakeControls.start(shakeKeyframes, shakeTransition);
+    stageRef.current?.animate?.(shakeKeyframes, shakeTiming);
   };
 
   useEffect(() => {
@@ -122,8 +131,11 @@ function HomePage() {
     const loadJourneys = async () => {
       const nextJourneys = await fetchJourneyEntries();
 
+      // Skip identical data so the road (and its stop state) isn't rebuilt.
       if (isActive) {
-        setJourneys(nextJourneys);
+        setJourneys((current) =>
+          isSameJourneyList(current, nextJourneys) ? current : nextJourneys,
+        );
       }
     };
 
@@ -391,10 +403,7 @@ function HomePage() {
           )}px)`,
         }}
       >
-        <motion.div
-          className="drive-hero-stage relative"
-          animate={prefersReducedMotion ? undefined : shakeControls}
-        >
+        <div ref={stageRef} className="drive-hero-stage relative">
           <DriveExperience
             progressRef={progressRef}
             sceneData={sceneData}
@@ -404,39 +413,37 @@ function HomePage() {
             signalStateById={signalStateById}
           />
 
-          <div className="pointer-events-none absolute inset-0 z-[3] flex flex-col justify-between p-3 pt-24 sm:p-6 sm:pt-24 lg:p-9 lg:pt-28">
-            <motion.div
-              initial={{ opacity: 0, y: -22 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto max-w-[18rem] rounded-[22px] border border-white/12 bg-[linear-gradient(180deg,rgba(255,255,255,0.18),rgba(11,20,36,0.56))] p-4 shadow-panel sm:max-w-[22rem] sm:rounded-[26px] sm:p-5 sm:backdrop-blur-[14px]"
-            >
-              <Eyebrow className="text-brand-200">
-                Interactive portfolio
-              </Eyebrow>
-              <p className="mb-0 mt-3 max-w-[30ch] font-display leading-[1.35] tracking-[-0.03em] text-white">
-                Technical delivery, UI/UX direction, and selected web work.
+          <div className="pointer-events-none absolute inset-0 z-[3] flex flex-col justify-between p-3 pt-24 sm:p-6 sm:pt-28 lg:p-9 lg:pt-32">
+            <div className="enter-fade pointer-events-auto max-w-[22rem] rounded-[22px] border border-white/14 bg-[rgba(11,20,36,0.62)] p-4 shadow-panel backdrop-blur-[12px] sm:p-5">
+              <h1 className="m-0 font-display text-lg leading-snug tracking-[-0.02em] text-white sm:text-xl">
+                Aymen Ferchichi
+              </h1>
+              <p className="m-0 mt-1 text-sm leading-6 text-white/75">
+                Technical Delivery Manager &amp; UI/UX Lead
               </p>
-            </motion.div>
+              <p className="m-0 mt-3 flex items-start gap-2.5 border-t border-white/10 pt-3 text-sm leading-6 text-white">
+                <Mouse
+                  size={18}
+                  className="mt-0.5 shrink-0 text-brand-200"
+                  aria-hidden="true"
+                />
+                <span>
+                  Scroll to drive along the road. The car stops at each
+                  milestone of my career.
+                </span>
+              </p>
+            </div>
 
-            <div className="mt-auto hidden justify-start pb-16 sm:flex sm:pb-0">
-              <motion.div
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{
-                  duration: 0.75,
-                  delay: 0.14,
-                  ease: [0.22, 1, 0.36, 1],
-                }}
-                className="pointer-events-auto w-full max-w-[19rem] rounded-[22px] border border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.14),rgba(11,20,36,0.52))] p-4 shadow-panel backdrop-blur-[14px] sm:max-w-[390px] sm:rounded-[26px] sm:p-5"
-              >
+            <div className="mt-auto hidden justify-start sm:flex">
+              <div className="enter-fade pointer-events-auto w-full max-w-[390px] rounded-[26px] border border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.14),rgba(11,20,36,0.52))] p-5 shadow-panel backdrop-blur-[14px]">
                 <div>
-                  <span className="block text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-brand-200 sm:text-[0.78rem]">
+                  <span className="block text-[0.78rem] font-semibold uppercase tracking-[0.2em] text-brand-200">
                     Journey progress
                   </span>
                   <div
-                    className="mt-3 h-2 overflow-hidden rounded-full bg-white/10 sm:mt-4 sm:h-2.5"
+                    className="mt-4 h-2.5 overflow-hidden rounded-full bg-white/10"
                     role="progressbar"
+                    aria-label="Journey progress"
                     aria-valuemin="0"
                     aria-valuemax="100"
                     aria-valuenow="0"
@@ -450,48 +457,48 @@ function HomePage() {
                   </div>
                 </div>
 
-                <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:mt-6 sm:gap-4 sm:pt-5">
-                  <p className="m-0 text-sm leading-6 text-white sm:text-base sm:leading-8">
-                    Each stop marks a chapter in the work: interface decisions,
-                    delivery systems, and execution across real teams.
+                <div className="mt-6 grid gap-4 border-t border-white/10 pt-5">
+                  <p className="m-0 text-base leading-8 text-white">
+                    Each stop is a chapter: freelance beginnings, co-founding an
+                    agency, AI integration, team leadership, and e-commerce
+                    delivery.
                   </p>
                   <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
-                    <div className="rounded-[20px] border border-white/8 bg-white/[0.04] p-3 sm:rounded-[24px] sm:p-4">
-                      <span className="block text-[0.68rem] uppercase tracking-[0.18em] text-white/60 sm:text-[0.72rem]">
+                    <div className="rounded-[24px] border border-white/8 bg-white/[0.04] p-4">
+                      <span className="block text-[0.72rem] uppercase tracking-[0.18em] text-white/60">
                         Journey stops
                       </span>
-                      <strong className="mt-1.5 block font-display text-2xl tracking-[-0.04em] text-white sm:mt-2 sm:text-3xl">
+                      <strong className="mt-2 block font-display text-3xl tracking-[-0.04em] text-white">
                         {sceneData.allMilestones.length}
                       </strong>
                     </div>
-                    <div className="rounded-[20px] border border-white/8 bg-white/[0.04] p-3 sm:rounded-[24px] sm:p-4">
-                      <span className="block text-[0.68rem] uppercase tracking-[0.18em] text-white/60 sm:text-[0.72rem]">
+                    <div className="rounded-[24px] border border-white/8 bg-white/[0.04] p-4">
+                      <span className="block text-[0.72rem] uppercase tracking-[0.18em] text-white/60">
                         Focus
                       </span>
-                      <strong className="mt-1.5 block text-sm leading-5 text-white sm:mt-2 sm:text-lg sm:leading-7">
-                        Product clarity, delivery discipline, and reliable
-                        execution
+                      <strong className="mt-2 block text-lg leading-7 text-white">
+                        Delivery leadership, full-stack builds, and UI/UX
                       </strong>
                     </div>
                   </div>
                 </div>
-              </motion.div>
+              </div>
             </div>
           </div>
 
           <div className="pointer-events-none absolute bottom-4 inset-x-3 z-[2] flex justify-center sm:bottom-8 sm:right-8 sm:left-auto sm:justify-end">
             <Link
-              className={`pointer-events-auto inline-flex min-h-11 w-full max-w-[16rem] items-center justify-center rounded-full border border-white/12 bg-ink-950/62 px-4 text-sm font-medium text-white shadow-panel backdrop-blur-[18px] transition duration-300 hover:-translate-y-0.5 hover:text-brand-200 sm:min-h-12 sm:w-auto sm:max-w-none sm:px-5 ${
+              className={`pointer-events-auto inline-flex min-h-11 items-center justify-center rounded-full border border-white/14 bg-[rgba(11,20,36,0.62)] px-5 text-sm font-medium text-white shadow-panel backdrop-blur-[12px] transition duration-300 hover:-translate-y-0.5 hover:text-brand-200 sm:min-h-12 ${
                 isSkipVisible
                   ? "translate-y-0 opacity-100"
                   : "translate-y-3 opacity-0"
               }`}
               to="/portfolio"
             >
-              Skip to case studies
+              Skip to the work
             </Link>
           </div>
-        </motion.div>
+        </div>
       </section>
     </>
   );
