@@ -56,7 +56,7 @@ function PortfolioPage() {
             <div className="absolute inset-x-8 bottom-0 top-16 rounded-full bg-[radial-gradient(circle,rgba(201,168,123,0.34),transparent_68%)] blur-3xl" />
             <img
               className="relative block h-auto w-full object-contain"
-              src={process.env.PUBLIC_URL + "/photo.webp"}
+              src={process.env.PUBLIC_URL + "/photo.png"}
               alt="Aymen Ferchichi portrait"
               width="570"
               height="570"
