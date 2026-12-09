@@ -9,7 +9,11 @@ import {
   secondaryButtonClassName,
 } from "../components/SitePrimitives";
 import { Github } from "../components/GithubProjects";
-import { CONTACT_ENDPOINT } from "../config/api";
+import {
+  CONTACT_ACCESS_KEY,
+  CONTACT_ENDPOINT,
+  CONTACT_TIMEOUT_MS,
+} from "../config/api";
 import { profile } from "../data/profile";
 
 const contactSteps = [
@@ -54,6 +58,12 @@ function ContactPage() {
     setIsSubmitting(true);
     setSubmitState({ type: "idle", message: "" });
 
+    const controller =
+      typeof AbortController === "function" ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), CONTACT_TIMEOUT_MS)
+      : null;
+
     try {
       const response = await fetch(CONTACT_ENDPOINT, {
         method: "POST",
@@ -62,18 +72,23 @@ function ContactPage() {
           Accept: "application/json",
         },
         body: JSON.stringify({
-          ...formData,
-          _subject: `Portfolio inquiry: ${formData.subject}`,
-          _replyto: formData.email,
-          _template: "table",
-          _captcha: "false",
+          access_key: CONTACT_ACCESS_KEY,
+          subject: `Portfolio inquiry: ${formData.subject}`,
+          from_name: "aymenferchichi.com",
+          replyto: formData.email,
+          name: formData.name,
+          email: formData.email,
+          topic: formData.subject,
+          phone: formData.phone,
+          message: formData.message,
         }),
+        signal: controller?.signal,
       });
 
       const responseData = await response.json().catch(() => ({}));
 
-      if (!response.ok || String(responseData.success) !== "true") {
-        throw new Error("Unable to send your message right now.");
+      if (!response.ok || responseData.success !== true) {
+        throw new Error("send failed");
       }
 
       setFormData(initialFormData);
@@ -81,13 +96,13 @@ function ContactPage() {
         type: "success",
         message: "Your message has been sent. I will get back to you soon.",
       });
-    } catch (error) {
+    } catch {
       setSubmitState({
         type: "error",
-        message:
-          error.message || "Something went wrong while sending the message.",
+        message: `The message could not be sent right now. Please email me directly at ${profile.email}.`,
       });
     } finally {
+      clearTimeout(timeoutId);
       setIsSubmitting(false);
     }
   };

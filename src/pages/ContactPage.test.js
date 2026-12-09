@@ -16,7 +16,7 @@ test("renders the contact form fields", () => {
 test("submits contact form data to the contact endpoint", async () => {
   const fetchMock = jest.fn().mockResolvedValue({
     ok: true,
-    json: async () => ({ success: "true" }),
+    json: async () => ({ success: true }),
   });
 
   window.fetch = fetchMock;
